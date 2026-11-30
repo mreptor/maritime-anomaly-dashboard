@@ -20,7 +20,7 @@ st.title("Live Vessel Tracking (experimental)")
 st.caption("Real-time AIS from AISStream.io, scored with the same features and Isolation Forest as the main dashboard.")
 
 try:
-    API_KEY = st.secrets["AISSTREAM_API_KEY"]
+    API_KEY = str(st.secrets["AISSTREAM_API_KEY"]).strip().strip('"').strip("'")
 except Exception:
     API_KEY = None
 if not API_KEY:
@@ -102,30 +102,38 @@ def handle(store, model, p, now):
 
 def run_collector(store, model, api_key):
     import websocket                                  # websocket-client
+    wait = 5
     while True:
         try:
+            store["attempts"] += 1
             store["status"] = "connecting"
             ws = websocket.create_connection(URL, timeout=15)
             ws.send(json.dumps({"APIKey": api_key, "BoundingBoxes": BOX,
                                 "FilterMessageTypes": ["PositionReport"]}))
             ws.settimeout(60)
-            store["status"] = "connected"
+            store["status"] = "connected, waiting for data"
             while True:
                 msg = json.loads(ws.recv())
                 if "error" in msg:
-                    store["status"] = f"server error: {msg['error']}"
+                    store["last_error"] = f"server said: {msg['error']}"
                     break
                 if msg.get("MessageType") == "PositionReport":
+                    store["status"] = "connected"
+                    wait = 5                          # healthy again, reset the back-off
                     handle(store, model, msg["Message"]["PositionReport"], time.time())
+                else:
+                    store["last_error"] = f"other message: {str(msg)[:150]}"
         except Exception as e:
-            store["status"] = f"disconnected ({type(e).__name__}), retrying"
-        time.sleep(5)
+            store["last_error"] = f"{type(e).__name__}: {str(e)[:150]}"
+        store["status"] = f"disconnected, retrying in {wait}s"
+        time.sleep(wait)
+        wait = min(wait * 2, 60)                      # back off so we do not hammer the server
 
 
 @st.cache_resource
 def get_collector(api_key):
     store = dict(lock=threading.Lock(), latest={}, ref={}, scored=deque(maxlen=20000),
-                 msgs=0, status="starting", min_gap=5.0)
+                 msgs=0, status="starting", min_gap=5.0, attempts=0, last_error="none")
     threading.Thread(target=run_collector, args=(store, get_model(), api_key), daemon=True).start()
     return store
 
@@ -151,6 +159,7 @@ def live_view():
         latest = pd.DataFrame(list(store["latest"].values()))
         scored = pd.DataFrame(list(store["scored"]))
         msgs, status = store["msgs"], store["status"]
+        attempts, last_error = store["attempts"], store["last_error"]
     now = time.time()
     if not latest.empty:
         latest = latest[latest["time"] > now - 1800]
@@ -159,11 +168,16 @@ def live_view():
         alerts = scored[(scored["flag"] == 1) & (scored["time"] > now - alert_min * 60)]
 
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Stream", status.split(" (")[0])
+    c1.metric("Stream", "connected" if status == "connected" else "not connected")
     c2.metric("Messages received", f"{msgs:,}")
     c3.metric("Vessels tracked", len(latest))
     c4.metric("Points scored", len(scored))
     c5.metric(f"Alerts (last {alert_min} min)", len(alerts))
+
+    with st.expander("Connection details", expanded=(status != "connected")):
+        st.write(f"Status: {status}")
+        st.write(f"Connection attempts: {attempts}")
+        st.write(f"Last message or error: {last_error}")
 
     fig = go.Figure()
     fig.add_trace(go.Scattermap(
