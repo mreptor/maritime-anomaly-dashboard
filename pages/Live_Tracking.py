@@ -1,0 +1,195 @@
+import json
+import math
+import threading
+import time
+from collections import deque
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from sklearn.ensemble import IsolationForest
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import RobustScaler
+
+FEATURES = ["speed", "d_speed", "d_bearing", "dt_min", "implied_kn", "speed_mismatch"]
+URL = "wss://stream.aisstream.io/v0/stream"
+BOX = [[[53.0, 9.0], [66.0, 31.0]]]          # Baltic Sea bounding box [lat, lon] corners
+
+st.set_page_config(page_title="Live Tracking", layout="wide")
+st.title("Live Vessel Tracking (experimental)")
+st.caption("Real-time AIS from AISStream.io, scored with the same features and Isolation Forest as the main dashboard.")
+
+try:
+    API_KEY = st.secrets["AISSTREAM_API_KEY"]
+except Exception:
+    API_KEY = None
+if not API_KEY:
+    st.error("No API key found. Add AISSTREAM_API_KEY under App settings > Secrets, then reboot the app.")
+    st.stop()
+
+
+# ---------- model (refitted from a sample of the training features) ----------
+@st.cache_resource
+def get_model():
+    X = pd.read_csv("train_features_sample.csv")[FEATURES]
+    m = make_pipeline(RobustScaler(),
+                      IsolationForest(n_estimators=200, contamination=0.01, random_state=42, n_jobs=-1))
+    m.fit(X)
+    m.set_params(isolationforest__n_jobs=1)       # single-threaded scoring inside the listener thread
+    return m
+
+
+# ---------- feature helpers (same formulas as the notebook) ----------
+def haversine(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = math.sin((p2 - p1) / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2
+    return 2 * 6371.0 * math.asin(math.sqrt(a))
+
+
+def bearing(lat1, lon1, lat2, lon2):
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    x = math.sin(dl) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return (math.degrees(math.atan2(x, y)) + 360) % 360
+
+
+def reason(f):
+    if f["speed_mismatch"] > 10:
+        return "Position jump / speed mismatch"
+    if f["d_speed"] > 5:
+        return "Sudden speed change"
+    if f["d_bearing"] > 90:
+        return "Sharp course change"
+    if f["dt_min"] > 60:
+        return "Signal gap"
+    return "Unusual pattern"
+
+
+def handle(store, model, p, now):
+    """Process one AIS position report."""
+    mmsi, lat, lon, sog = p["UserID"], p["Latitude"], p["Longitude"], p["Sog"]
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180 and 0 <= sog <= 50):
+        return                                        # AIS 'not available' values
+    with store["lock"]:
+        store["msgs"] += 1
+        store["latest"][mmsi] = dict(mmsi=mmsi, lat=lat, lon=lon, speed=sog, time=now)
+        ref = store["ref"].get(mmsi)
+        if ref is None:
+            store["ref"][mmsi] = dict(t=now, lat=lat, lon=lon, speed=sog, bearing=None)
+            return
+        dt_min = (now - ref["t"]) / 60
+        if dt_min < store["min_gap"]:
+            return                                    # match the 5-10 minute sampling of the training data
+        dist = haversine(ref["lat"], ref["lon"], lat, lon)
+        b = bearing(ref["lat"], ref["lon"], lat, lon)
+        prev_b = ref["bearing"]
+        store["ref"][mmsi] = dict(t=now, lat=lat, lon=lon, speed=sog, bearing=b)
+        if prev_b is None:
+            return                                    # need two intervals to get a bearing change
+        implied = dist / (dt_min / 60) / 1.852
+        d_bearing = abs((b - prev_b + 180) % 360 - 180)
+        if dist < 0.05:
+            d_bearing = 0.0
+        f = dict(speed=sog, d_speed=abs(sog - ref["speed"]), d_bearing=d_bearing, dt_min=dt_min,
+                 implied_kn=implied, speed_mismatch=abs(implied - sog))
+        X = pd.DataFrame([[f[c] for c in FEATURES]], columns=FEATURES)
+        flag = int(model.predict(X)[0] == -1)
+        score = float(-model.decision_function(X)[0])
+        store["scored"].append(dict(mmsi=mmsi, lat=lat, lon=lon, time=now, score=score, flag=flag,
+                                    speed=sog, reason=reason(f) if flag else ""))
+
+
+def run_collector(store, model, api_key):
+    import websocket                                  # websocket-client
+    while True:
+        try:
+            store["status"] = "connecting"
+            ws = websocket.create_connection(URL, timeout=15)
+            ws.send(json.dumps({"APIKey": api_key, "BoundingBoxes": BOX,
+                                "FilterMessageTypes": ["PositionReport"]}))
+            ws.settimeout(60)
+            store["status"] = "connected"
+            while True:
+                msg = json.loads(ws.recv())
+                if "error" in msg:
+                    store["status"] = f"server error: {msg['error']}"
+                    break
+                if msg.get("MessageType") == "PositionReport":
+                    handle(store, model, msg["Message"]["PositionReport"], time.time())
+        except Exception as e:
+            store["status"] = f"disconnected ({type(e).__name__}), retrying"
+        time.sleep(5)
+
+
+@st.cache_resource
+def get_collector(api_key):
+    store = dict(lock=threading.Lock(), latest={}, ref={}, scored=deque(maxlen=20000),
+                 msgs=0, status="starting", min_gap=5.0)
+    threading.Thread(target=run_collector, args=(store, get_model(), api_key), daemon=True).start()
+    return store
+
+
+# ---------- page ----------
+try:
+    store = get_collector(API_KEY)
+except FileNotFoundError:
+    st.error("train_features_sample.csv is missing from the repository.")
+    st.stop()
+
+gap = st.sidebar.slider("Minutes between scored points per vessel", 1.0, 10.0, 5.0, 0.5,
+                        help="The training data has a position every 5 to 12 minutes, so live messages "
+                             "are sampled at a similar interval before scoring.")
+alert_min = st.sidebar.slider("Show alerts from the last (minutes)", 5, 240, 60, 5)
+store["min_gap"] = gap
+st.sidebar.caption("The first scores for a vessel appear after about two intervals.")
+
+
+@st.fragment(run_every=3)
+def live_view():
+    with store["lock"]:
+        latest = pd.DataFrame(list(store["latest"].values()))
+        scored = pd.DataFrame(list(store["scored"]))
+        msgs, status = store["msgs"], store["status"]
+    now = time.time()
+    if not latest.empty:
+        latest = latest[latest["time"] > now - 1800]
+    alerts = pd.DataFrame()
+    if not scored.empty:
+        alerts = scored[(scored["flag"] == 1) & (scored["time"] > now - alert_min * 60)]
+
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("Stream", status.split(" (")[0])
+    c2.metric("Messages received", f"{msgs:,}")
+    c3.metric("Vessels tracked", len(latest))
+    c4.metric("Points scored", len(scored))
+    c5.metric(f"Alerts (last {alert_min} min)", len(alerts))
+
+    fig = go.Figure()
+    fig.add_trace(go.Scattermap(
+        lat=latest["lat"] if not latest.empty else [], lon=latest["lon"] if not latest.empty else [],
+        mode="markers", marker=dict(size=7, color="#1f77b4"),
+        text=latest["mmsi"].astype(str) if not latest.empty else [],
+        hovertemplate="MMSI %{text}<extra></extra>"))
+    fig.add_trace(go.Scattermap(
+        lat=alerts["lat"] if not alerts.empty else [], lon=alerts["lon"] if not alerts.empty else [],
+        mode="markers", marker=dict(size=14, color="red"),
+        text=(alerts["mmsi"].astype(str) + " | " + alerts["reason"]) if not alerts.empty else [],
+        hovertemplate="MMSI %{text}<extra></extra>"))
+    fig.update_layout(map=dict(style="open-street-map", zoom=4.3, center=dict(lat=59.5, lon=20.0)),
+                      height=620, margin=dict(l=0, r=0, t=0, b=0), showlegend=False, uirevision="keep")
+    st.plotly_chart(fig, width="stretch", key="live_map",
+                    config={"scrollZoom": True, "displaylogo": False})
+
+    st.markdown("**Latest alerts**")
+    if alerts.empty:
+        st.info("No alerts yet. Alerts appear once vessels have been scored over at least two intervals.")
+    else:
+        t = alerts.sort_values("time", ascending=False).head(20).copy()
+        t["time (UTC)"] = pd.to_datetime(t["time"], unit="s").dt.strftime("%H:%M:%S")
+        st.dataframe(t[["time (UTC)", "mmsi", "speed", "score", "reason"]], width="stretch")
+
+
+live_view()
+st.caption("Alerts mean 'unusual compared with normal Baltic traffic', not 'illegal'. AISStream's free feed is best-effort "
+           "and can lag. Positions older than 30 minutes are hidden.")
