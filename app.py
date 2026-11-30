@@ -62,7 +62,7 @@ def render(t_now, key):
         c4.metric("Anomaly rate", f"{(len(an) / len(win) * 100) if len(win) else 0:.2f}%")
         fig = px.scatter_map(last, lat="lat", lon="lon", hover_name="mmsi",
                                 hover_data=["speed"], color_discrete_sequence=["#1f77b4"],
-                                zoom=4, center=center, height=520)
+                                zoom=5, center=(dict(lat=float(last["lat"].mean()), lon=float(last["lon"].mean())) if len(last) else center), height=520)
         if len(an):
             f2 = px.scatter_map(an, lat="lat", lon="lon", hover_name="mmsi",
                                    hover_data=["speed", "reason"], color_discrete_sequence=["red"])
