@@ -145,10 +145,16 @@ st.subheader("Vessel track")
 with_alerts = anomalies["mmsi"].value_counts().index.tolist() or sorted(df["mmsi"].unique())
 mmsi = st.selectbox("Vessel (sorted by number of alerts)", with_alerts)
 v = df[df["mmsi"] == mmsi]
+span = max(v["lon"].max() - v["lon"].min(), (v["lat"].max() - v["lat"].min()) * 1.7, 0.05)
+zoom_v = float(np.clip(math.log2(632 / span) - 0.3, 3, 12))
 fig = px.scatter_map(v, lat="lat", lon="lon", color="flag",
                      color_discrete_map={False: "#1f77b4", True: "red"},
-                     hover_data=["timestamp", "speed", "reason"], zoom=5, height=450)
-fig.update_layout(map_style="open-street-map", margin=dict(l=0, r=0, t=0, b=0))
+                     hover_data=["timestamp", "speed", "reason"], height=450)
+fig.update_layout(
+    map=dict(style="open-street-map", zoom=zoom_v,
+             center=dict(lat=float((v["lat"].max() + v["lat"].min()) / 2),
+                         lon=float((v["lon"].max() + v["lon"].min()) / 2))),
+    margin=dict(l=0, r=0, t=0, b=0))
 st.plotly_chart(fig, width="stretch", key="track")
 
 st.download_button("Download all alerts (CSV)",
