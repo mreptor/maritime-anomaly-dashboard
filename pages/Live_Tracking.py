@@ -162,6 +162,7 @@ gap = st.sidebar.slider("Minutes between scored points per vessel", 1.0, 10.0, 5
                              "are sampled at a similar interval before scoring.")
 alert_min = st.sidebar.slider("Show alerts from the last (minutes)", 5, 240, 60, 5)
 refresh = st.sidebar.slider("Map refresh (seconds)", 2, 30, 5)
+dot = st.sidebar.slider("Dot size", 1, 10, 2)
 auto = st.sidebar.toggle("Auto refresh", value=True,
                          help="Turn off for a completely still map. Use Refresh now to update it.")
 store["min_gap"] = gap
@@ -204,10 +205,10 @@ def live_view():
     deck = pdk.Deck(
         layers=[
             pdk.Layer("ScatterplotLayer", data=ves, get_position=["lon", "lat"],
-                      get_fill_color=[31, 119, 180, 200], get_radius=5, radius_units="pixels",
+                      get_fill_color=[31, 119, 180, 200], get_radius=dot, radius_units="pixels",
                       pickable=True),
             pdk.Layer("ScatterplotLayer", data=alr, get_position=["lon", "lat"],
-                      get_fill_color=[255, 0, 0, 230], get_radius=9, radius_units="pixels",
+                      get_fill_color=[255, 0, 0, 230], get_radius=dot * 2, radius_units="pixels",
                       pickable=True),
         ],
         initial_view_state=pdk.ViewState(latitude=59.5, longitude=20.0, zoom=4.3, pitch=0),
