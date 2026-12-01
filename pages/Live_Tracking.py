@@ -5,7 +5,7 @@ import time
 from collections import deque
 
 import pandas as pd
-import plotly.graph_objects as go
+import pydeck as pdk
 import streamlit as st
 from sklearn.ensemble import IsolationForest
 from sklearn.pipeline import make_pipeline
@@ -162,12 +162,16 @@ gap = st.sidebar.slider("Minutes between scored points per vessel", 1.0, 10.0, 5
                              "are sampled at a similar interval before scoring.")
 alert_min = st.sidebar.slider("Show alerts from the last (minutes)", 5, 240, 60, 5)
 refresh = st.sidebar.slider("Map refresh (seconds)", 2, 30, 5)
+auto = st.sidebar.toggle("Auto refresh", value=True,
+                         help="Turn off for a completely still map. Use Refresh now to update it.")
 store["min_gap"] = gap
 st.sidebar.caption("The first scores for a vessel appear after about two intervals.")
 
 
-@st.fragment(run_every=refresh)
+@st.fragment(run_every=refresh if auto else None)
 def live_view():
+    if not auto:
+        st.button("Refresh now")
     with store["lock"]:
         latest = pd.DataFrame(list(store["latest"].values()))
         scored = pd.DataFrame(list(store["scored"]))
@@ -192,22 +196,24 @@ def live_view():
         st.write(f"Connection attempts: {attempts}")
         st.write(f"Last message or error: {last_error}")
 
-    fig = go.Figure()
-    fig.add_trace(go.Scattermap(
-        lat=latest["lat"] if not latest.empty else [], lon=latest["lon"] if not latest.empty else [],
-        mode="markers", marker=dict(size=7, color="#1f77b4"),
-        text=latest["mmsi"].astype(str) if not latest.empty else [],
-        hovertemplate="MMSI %{text}<extra></extra>"))
-    fig.add_trace(go.Scattermap(
-        lat=alerts["lat"] if not alerts.empty else [], lon=alerts["lon"] if not alerts.empty else [],
-        mode="markers", marker=dict(size=14, color="red"),
-        text=(alerts["mmsi"].astype(str) + " | " + alerts["reason"]) if not alerts.empty else [],
-        hovertemplate="MMSI %{text}<extra></extra>"))
-    fig.update_layout(map=dict(style="open-street-map", zoom=4.3, center=dict(lat=59.5, lon=20.0)),
-                      height=620, margin=dict(l=0, r=0, t=0, b=0), showlegend=False, uirevision="keep",
-                      transition=dict(duration=0))
-    st.plotly_chart(fig, width="stretch", key="live_map",
-                    config={"scrollZoom": True, "displaylogo": False})
+    lat_cols = ["lon", "lat", "mmsi"]
+    ves = latest[lat_cols].copy() if not latest.empty else pd.DataFrame(columns=lat_cols)
+    ves["reason"] = ""
+    alr = alerts[["lon", "lat", "mmsi", "reason"]].copy() if not alerts.empty else pd.DataFrame(
+        columns=["lon", "lat", "mmsi", "reason"])
+    deck = pdk.Deck(
+        layers=[
+            pdk.Layer("ScatterplotLayer", data=ves, get_position=["lon", "lat"],
+                      get_fill_color=[31, 119, 180, 200], get_radius=5, radius_units="pixels",
+                      pickable=True),
+            pdk.Layer("ScatterplotLayer", data=alr, get_position=["lon", "lat"],
+                      get_fill_color=[255, 0, 0, 230], get_radius=9, radius_units="pixels",
+                      pickable=True),
+        ],
+        initial_view_state=pdk.ViewState(latitude=59.5, longitude=20.0, zoom=4.3, pitch=0),
+        tooltip={"text": "MMSI {mmsi}\n{reason}"},
+    )
+    st.pydeck_chart(deck, height=620, width="stretch", key="live_deck")
 
     st.markdown("**Latest alerts**")
     if alerts.empty:
