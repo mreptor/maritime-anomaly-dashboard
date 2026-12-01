@@ -205,10 +205,12 @@ def live_view():
     deck = pdk.Deck(
         layers=[
             pdk.Layer("ScatterplotLayer", data=ves, get_position=["lon", "lat"],
-                      get_fill_color=[31, 119, 180, 200], get_radius=dot, radius_units="pixels",
+                      get_fill_color=[31, 119, 180, 200], get_radius=1,
+                      radius_min_pixels=dot, radius_max_pixels=dot,
                       pickable=True),
             pdk.Layer("ScatterplotLayer", data=alr, get_position=["lon", "lat"],
-                      get_fill_color=[255, 0, 0, 230], get_radius=dot * 2, radius_units="pixels",
+                      get_fill_color=[255, 0, 0, 230], get_radius=1,
+                      radius_min_pixels=dot * 2, radius_max_pixels=dot * 2,
                       pickable=True),
         ],
         initial_view_state=pdk.ViewState(latitude=59.5, longitude=20.0, zoom=4.3, pitch=0),
