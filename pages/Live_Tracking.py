@@ -17,6 +17,18 @@ BOX = [[[53.0, 9.0], [66.0, 31.0]]]          # Baltic Sea bounding box [lat, lon
 
 st.set_page_config(page_title="Live Tracking", layout="wide")
 st.title("Live Vessel Tracking (experimental)")
+
+# Stop Streamlit from fading/dimming the map while the live fragment refreshes
+st.markdown("""
+<style>
+.stale-element, [data-stale="true"], [data-stale="true"] * {
+    opacity: 1 !important;
+    transition: none !important;
+}
+[data-testid="stStatusWidget"] { display: none !important; }
+</style>
+""", unsafe_allow_html=True)
+
 st.caption("Real-time AIS from AISStream.io, scored with the same features and Isolation Forest as the main dashboard.")
 
 try:
@@ -149,11 +161,12 @@ gap = st.sidebar.slider("Minutes between scored points per vessel", 1.0, 10.0, 5
                         help="The training data has a position every 5 to 12 minutes, so live messages "
                              "are sampled at a similar interval before scoring.")
 alert_min = st.sidebar.slider("Show alerts from the last (minutes)", 5, 240, 60, 5)
+refresh = st.sidebar.slider("Map refresh (seconds)", 2, 30, 5)
 store["min_gap"] = gap
 st.sidebar.caption("The first scores for a vessel appear after about two intervals.")
 
 
-@st.fragment(run_every=3)
+@st.fragment(run_every=refresh)
 def live_view():
     with store["lock"]:
         latest = pd.DataFrame(list(store["latest"].values()))
@@ -191,7 +204,8 @@ def live_view():
         text=(alerts["mmsi"].astype(str) + " | " + alerts["reason"]) if not alerts.empty else [],
         hovertemplate="MMSI %{text}<extra></extra>"))
     fig.update_layout(map=dict(style="open-street-map", zoom=4.3, center=dict(lat=59.5, lon=20.0)),
-                      height=620, margin=dict(l=0, r=0, t=0, b=0), showlegend=False, uirevision="keep")
+                      height=620, margin=dict(l=0, r=0, t=0, b=0), showlegend=False, uirevision="keep",
+                      transition=dict(duration=0))
     st.plotly_chart(fig, width="stretch", key="live_map",
                     config={"scrollZoom": True, "displaylogo": False})
 
