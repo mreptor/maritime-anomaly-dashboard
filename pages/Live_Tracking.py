@@ -109,7 +109,9 @@ def handle(store, model, p, now):
         flag = int(model.predict(X)[0] == -1)
         score = float(-model.decision_function(X)[0])
         store["scored"].append(dict(mmsi=mmsi, lat=lat, lon=lon, time=now, score=score, flag=flag,
-                                    speed=sog, reason=reason(f) if flag else ""))
+                                    speed=sog, reason=reason(f) if flag else "",
+                                    d_speed=f["d_speed"], d_bearing=f["d_bearing"], dt_min=f["dt_min"],
+                                    implied_kn=f["implied_kn"], speed_mismatch=f["speed_mismatch"]))
 
 
 def run_collector(store, model, api_key):
@@ -142,9 +144,21 @@ def run_collector(store, model, api_key):
         wait = min(wait * 2, 60)                      # back off so we do not hammer the server
 
 
+def recording_csv(scored):
+    """Scored live points in the same format as scored_winter.csv / scored_summer.csv."""
+    out = pd.DataFrame({
+        "timestamp": pd.to_datetime(scored["time"], unit="s").dt.strftime("%Y-%m-%d %H:%M:%S"),
+        "mmsi": scored["mmsi"], "lat": scored["lat"], "lon": scored["lon"], "speed": scored["speed"],
+        "dt_min": scored["dt_min"], "d_speed": scored["d_speed"], "d_bearing": scored["d_bearing"],
+        "implied_kn": scored["implied_kn"], "speed_mismatch": scored["speed_mismatch"],
+        "anomaly_score": scored["score"], "is_anomaly": scored["flag"],
+    })
+    return out.sort_values("timestamp").to_csv(index=False).encode()
+
+
 @st.cache_resource
 def get_collector(api_key):
-    store = dict(lock=threading.Lock(), latest={}, ref={}, scored=deque(maxlen=20000),
+    store = dict(lock=threading.Lock(), latest={}, ref={}, scored=deque(maxlen=120000),
                  msgs=0, status="starting", min_gap=5.0, attempts=0, last_error="none")
     threading.Thread(target=run_collector, args=(store, get_model(), api_key), daemon=True).start()
     return store
@@ -217,6 +231,12 @@ def live_view():
         tooltip={"text": "MMSI {mmsi}\n{reason}"},
     )
     st.pydeck_chart(deck, height=620, width="stretch", key="live_deck")
+
+    if not scored.empty:
+        span_min = (scored["time"].max() - scored["time"].min()) / 60
+        st.download_button(f"Download recording as CSV ({len(scored):,} points, {span_min:.0f} min)",
+                           recording_csv(scored), "scored_live.csv", "text/csv",
+                           key="dl_live", on_click="ignore")
 
     st.markdown("**Latest alerts**")
     if alerts.empty:
