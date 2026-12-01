@@ -1,4 +1,5 @@
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -33,17 +34,18 @@ def prepare(season, pct, sel):
 
 
 @st.cache_data
-def make_fig(season, pct, sel, window_h, step_h, speed_ms):
+def make_fig(season, pct, sel, window_h, step_h, speed_ms, unit="h"):
     """Build the whole replay in the browser: the map stays fixed, only the dots change."""
     df = prepare(season, pct, sel)
     ts = df["timestamp"].values
     tmin, tmax = df["timestamp"].min(), df["timestamp"].max()
-    span_h = (tmax - tmin).total_seconds() / 3600
-    step = max(step_h, math.ceil(span_h / 150))          # at most about 150 frames
-    times = pd.date_range(tmin.ceil("h"), tmax, freq=f"{step}h")
+    span = (tmax - tmin).total_seconds() / (3600 if unit == "h" else 60)
+    step = max(step_h, math.ceil(span / 150))             # at most about 150 frames
+    freq = f"{step}h" if unit == "h" else f"{step}min"
+    times = pd.date_range(tmin.ceil("h" if unit == "h" else "min"), tmax, freq=freq)
     if len(times) == 0:
         times = pd.DatetimeIndex([tmax])
-    win = np.timedelta64(window_h, "h")
+    win = np.timedelta64(window_h, "h" if unit == "h" else "m")
 
     def traces(last, an):
         return [
@@ -103,10 +105,16 @@ def make_fig(season, pct, sel, window_h, step_h, speed_ms):
 
 
 # ---------- sidebar ----------
-season = st.sidebar.selectbox("Dataset", ["winter", "summer"])
+options = ["winter", "summer"] + (["live"] if os.path.exists("scored_live.csv") else [])
+season = st.sidebar.selectbox("Dataset", options)
+unit = "min" if season == "live" else "h"
 pct = st.sidebar.slider("Sensitivity: % of points flagged", 0.1, 5.0, 1.0, 0.1)
-window_h = st.sidebar.slider("Replay window (hours)", 1, 72, 12)
-step_h = st.sidebar.slider("Replay step (hours)", 1, 24, 3)
+if unit == "h":
+    window_h = st.sidebar.slider("Replay window (hours)", 1, 72, 12)
+    step_h = st.sidebar.slider("Replay step (hours)", 1, 24, 3)
+else:
+    window_h = st.sidebar.slider("Replay window (minutes)", 10, 240, 30)
+    step_h = st.sidebar.slider("Replay step (minutes)", 1, 30, 5)
 speed_ms = st.sidebar.slider("Replay speed (ms per step)", 100, 1000, 400, 50)
 vessels = sorted(load(season)["mmsi"].unique())
 sel = tuple(st.sidebar.multiselect("Vessels (empty = all)", vessels))
@@ -128,7 +136,7 @@ c4.metric("Anomaly rate", f"{len(anomalies) / len(df) * 100:.2f}%")
 st.subheader("Replay")
 st.caption("Press Play under the map. Blue dots are the latest vessel positions, red dots are anomalies "
            "inside the replay window. Drag the slider to jump to a time.")
-st.plotly_chart(make_fig(season, pct, sel, window_h, step_h, speed_ms),
+st.plotly_chart(make_fig(season, pct, sel, window_h, step_h, speed_ms, unit),
                 width="stretch", key="replay_map",
                 config={"scrollZoom": True, "displaylogo": False})
 
