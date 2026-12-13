@@ -200,7 +200,7 @@ def live_view():
         alerts = scored[(scored["flag"] == 1) & (scored["time"] > now - alert_min * 60)]
 
     c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Stream", "Connected" if status == "connected" else "Not Connected")
+    c1.metric("Stream", "Connected" if status == "Connected" else "Not Connected")
     c2.metric("Messages received", f"{msgs:,}")
     c3.metric("Vessels tracked", len(latest))
     c4.metric("Points scored", len(scored))
