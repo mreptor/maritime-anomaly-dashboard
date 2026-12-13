@@ -68,7 +68,7 @@ def make_fig(season, pct, sel, window_h, step_h, speed_ms, unit="h"):
         last = sub.groupby("mmsi").tail(1)
         an = sub[sub["flag"]].tail(1500)
         name = t.strftime("%Y-%m-%d %H:%M")
-        title = f"{name}   |   vessels: {last['mmsi'].nunique()}   |   anomalies: {len(an)}"
+        title = f"{name}   |   Vessels: {last['mmsi'].nunique()}   |   Anomalies: {len(an)}"
         frames.append(go.Frame(data=traces(last, an), name=name, layout=go.Layout(title_text=title)))
         names.append(name)
 
