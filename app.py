@@ -9,7 +9,7 @@ import streamlit as st
 
 st.set_page_config(page_title="Maritime Anomaly Dashboard", layout="wide")
 st.title("AI-Driven Maritime Vessel Anomaly Detection Dashboard")
-st.caption("Baltic Sea AIS data | Isolation Forest | replay of vessel positions over time")
+st.caption("Baltic Sea AIS data | Isolation Forest | Replay of Vessel Positions Over Time")
 
 
 @st.cache_data
