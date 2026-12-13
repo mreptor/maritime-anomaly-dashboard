@@ -120,26 +120,26 @@ def run_collector(store, model, api_key):
     while True:
         try:
             store["attempts"] += 1
-            store["status"] = "connecting"
+            store["status"] = "Connecting"
             ws = websocket.create_connection(URL, timeout=15)
             ws.send(json.dumps({"APIKey": api_key, "BoundingBoxes": BOX,
                                 "FilterMessageTypes": ["PositionReport"]}))
             ws.settimeout(60)
-            store["status"] = "connected, waiting for data"
+            store["status"] = "Connected, Waiting for Data"
             while True:
                 msg = json.loads(ws.recv())
                 if "error" in msg:
                     store["last_error"] = f"server said: {msg['error']}"
                     break
                 if msg.get("MessageType") == "PositionReport":
-                    store["status"] = "connected"
+                    store["status"] = "Connected"
                     wait = 5                          # healthy again, reset the back-off
                     handle(store, model, msg["Message"]["PositionReport"], time.time())
                 else:
                     store["last_error"] = f"other message: {str(msg)[:150]}"
         except Exception as e:
             store["last_error"] = f"{type(e).__name__}: {str(e)[:150]}"
-        store["status"] = f"disconnected, retrying in {wait}s"
+        store["status"] = f"Disconnected, Retrying in {wait}s"
         time.sleep(wait)
         wait = min(wait * 2, 60)                      # back off so we do not hammer the server
 
