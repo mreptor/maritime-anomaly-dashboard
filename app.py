@@ -52,11 +52,11 @@ def make_fig(season, pct, sel, window_h, step_h, speed_ms, unit="h"):
             go.Scattermap(lat=last["lat"], lon=last["lon"], mode="markers",
                           marker=dict(size=9, color="#1f77b4"), text=last["mmsi"].astype(str),
                           customdata=last[["speed"]].values, name="Vessels",
-                          hovertemplate="MMSI %{text}<br>%{customdata[0]:.1f} kn<extra></extra>"),
+                          hovertemplate="MMSI %{text}<br>%{customdata[0]:.1f} m/s<extra></extra>"),
             go.Scattermap(lat=an["lat"], lon=an["lon"], mode="markers",
                           marker=dict(size=13, color="red"), text=an["mmsi"].astype(str),
                           customdata=an[["speed", "reason"]].values, name="Anomalies",
-                          hovertemplate="MMSI %{text}<br>%{customdata[1]}<br>%{customdata[0]:.1f} kn<extra></extra>"),
+                          hovertemplate="MMSI %{text}<br>%{customdata[1]}<br>%{customdata[0]:.1f} m/s<extra></extra>"),
         ]
 
     frames, names = [], []
